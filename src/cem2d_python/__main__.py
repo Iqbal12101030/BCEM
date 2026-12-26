@@ -4,14 +4,14 @@ import math
 import random
 from pathlib import Path
 
-from . import io, model
+from . import io, model, terrain
 from .runtime import SeedReplay
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dem", help="Complete ESRI ASCII DEM with 100 m cells")
-    parser.add_argument("--steps", type=int, required=True, help="Number of morphology updates")
+    parser.add_argument("dem", help="Complete elevation grid in metres with the sea at the top")
+    parser.add_argument("--steps", type=int, required=True, help="Number of simulated days")
     parser.add_argument("--executable-reference", action="store_true",
                         help="Use the decompiled CEM2D.exe physics/RNG revision instead of archived 2019 source")
     parser.add_argument("--height", type=float, help="Offshore wave height (m)")
@@ -66,14 +66,19 @@ def main(argv=None):
         parser.error("--step-slr requires --slr")
 
     try:
-        dem, header = io.read_dem(args.dem)
+        ready = terrain.read_ready(args.dem)
     except (ValueError, OSError, KeyError) as exc:
         parser.error(str(exc))
-    if float(header["cellsize"]) != 100:
-        parser.error("The archived CEM2D default requires 100 m cells")
+    if ready is None:
+        parser.error("Choose a coast area of this DEM in the BCEM window first: it must be complete, "
+                     "in metres and with the sea at the top")
+    dem, header = ready
+    cell = float(header["cellsize"])
     s = model.create_state(len(dem), len(dem[0]),
+                           cell_width=int(cell) if cell.is_integer() else cell,
                            reference_version="executable" if args.executable_reference else "archive")
-    s.StopAfter = args.steps - 1
+    steps = args.steps * s.StepsPerDay
+    s.StopAfter = steps - 1
     if args.wave_log:
         # Explicit CLI instrumentation is independent of the historical GUI default.
         s.Wavedata = "y"
@@ -123,11 +128,11 @@ def main(argv=None):
     forcing_rows = []
     def recorder(event, state):
         if event == "wave":
-            forcing_rows.append((state.counter, state.WaveAngle * 180.0 / model.PI,
+            forcing_rows.append((state.counter // state.StepsPerDay, state.WaveAngle * 180.0 / model.PI,
                                  state.Period, state.OffShoreWvHt))
 
     try:
-        while s.counter < args.steps:
+        while s.counter < steps:
             before = s.counter
             model.advance_wave_cycle(s, draw=draw,
                                      report=recorder if args.wave_log else None)

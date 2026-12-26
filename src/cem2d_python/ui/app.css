@@ -41,9 +41,12 @@ input:not([type]):focus-visible, select:focus-visible { outline-offset: -1px; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 9px; }
 .fields:last-child { margin-bottom: 0; }
 #wave-values, #wave-record { margin-top: 10px; }
-#wave-values.three { grid-template-columns: repeat(3, 1fr); }
+#wave-values.three, .fields.three { grid-template-columns: repeat(3, 1fr); }
+.choice.two { grid-template-columns: 1fr 1fr; }
+#dem-file, #area { margin-top: 10px; }
 .unit { position: relative; display: block; }
 .unit::after { content: attr(data-unit); position: absolute; right: 9px; top: 7px; font-size: 12.5px; color: #6d7d88; pointer-events: none; }
+.unit[data-unit=km] input { padding-right: 32px; }
 .unit[data-unit=m] input, .unit[data-unit=s] input, .unit[data-unit="°"] input { padding-right: 24px; }
 .unit[data-unit=days] input, .unit[data-unit=years] input { padding-right: 44px; }
 
@@ -88,6 +91,10 @@ section { flex: 1; display: flex; flex-direction: column; }
 #layers i { width: 24px; height: 4px; border-radius: 4px; }
 .initial { background: #ed122e; }
 .current { background: #6326bc; }
+#hint { flex: none; min-height: 62px; display: flex; align-items: center; gap: 8px; padding: 4px 22px 4px 58px; font-size: 13.5px; }
+#area-text { flex: 1; font-weight: 600; }
+#whole { height: 30px; padding: 0 12px; }
+#map.choosing { cursor: crosshair; }
 #scale { flex: 1 1 420px; height: 54px; }
 #map-area { flex: 1; position: relative; overflow: hidden; }
 #map { position: absolute; inset: 0; width: 100%; height: 100%; }

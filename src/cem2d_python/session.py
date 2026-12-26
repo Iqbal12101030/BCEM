@@ -7,12 +7,16 @@ import sys
 import threading
 from pathlib import Path
 
-from . import io, model, visualization as viz
+import numpy as np
+
+from . import io, model, terrain, visualization as viz
 
 FRAME_SECONDS = 0.12
 
 DEFAULTS = {
-    "dem_path": "", "profile": "executable",
+    "dem_source": "file", "dem_path": "",
+    "inland": "3", "offshore": "5", "cell": "",
+    "profile": "executable",
     "days": "100", "map_interval": "5",
     "wave_mode": "manual", "height": "0.9", "period": "7.3", "angle": "45",
     "asymmetry": "0.5", "high_fraction": "0.5", "wave_file": "",
@@ -42,6 +46,26 @@ def _whole(name, text):
     return value
 
 
+def check_shoreline(dem, cell):
+    """Refuse an area where the model cannot follow one shoreline from side to side."""
+    if any(column[-1] > 0 for column in dem):
+        raise ValueError("Land reaches the sea edge of the area. Increase the offshore distance "
+                         "or move the area")
+    if any(max(column) <= 0 for column in dem):
+        raise ValueError("Part of the area has no land. Increase the inland distance "
+                         "or move the area")
+    s = model.create_state(len(dem), len(dem[0]), cell_width=cell)
+    model.load_dem(s, dem)
+    s.FellOffArray, start = "y", 1
+    while s.FellOffArray == "y":
+        if start > s.pbEnd // 2:
+            raise ValueError("BCEM cannot follow one continuous shoreline here. Islands or river "
+                             "mouths may cut it. Move the area or use larger cells")
+        model.zero_vars(s)
+        model.find_beach_cells(s, start)
+        start += s.FindCellError
+
+
 class Session:
     """One loaded DEM and its simulation. Listeners read snapshots only."""
 
@@ -51,6 +75,9 @@ class Session:
         self.version = 0
         self.settings = dict(DEFAULTS)
         self.state = self.header = self.dem = self.terrain = None
+        self.map = None          # open elevation file, for choosing a coast area
+        self.choosing = False    # True while its map is shown
+        self.place = None        # corner coordinates of the model grid
         self.frame = None
         self.frame_id = 0
         self.running = False
@@ -105,7 +132,7 @@ class Session:
                 raise ValueError("Select an existing recorded wave file")
         else:
             raise ValueError("Unsupported wave mode")
-        s.StopAfter = s.counter + days - 1
+        s.StopAfter = s.counter + days * s.StepsPerDay - 1
         water = tide, low, rng, slr, amount, years, stepped = self._water()
         s.DoTides, s.DoSLR = int(tide), int(slr)
         if tide or slr:
@@ -126,27 +153,99 @@ class Session:
             self.update(values)
             if self._active():
                 raise ValueError("Pause the simulation before loading another DEM")
-            path = self.settings["dem_path"]
+            builtin = self.settings["dem_source"] == "bangladesh"
+            path = str(terrain.BANGLADESH) if builtin else self.settings["dem_path"]
             if not path:
                 raise ValueError("Select an input DEM")
-            try:
-                dem, header = io.read_dem(path)
-            except KeyError as exc:
-                raise ValueError(f"The DEM header has no {exc.args[0]} line") from None
-            if float(header["cellsize"]) != 100:
-                raise ValueError("The verified reference model requires 100 m cells")
-            old = self.dem, self.header, self.terrain
-            self.dem, self.header = dem, header
-            try:
-                self._initialize()
-            except Exception:
-                self.dem, self.header, self.terrain = old
-                raise
-            self.target = None
-            self._show("ready", f"DEM loaded, {len(dem)} × {len(dem[0])} cells")
+            ready = None if builtin else terrain.read_ready(path)
+            if ready is not None:
+                self._use(*ready, None)
+                return
+            opened = terrain.Terrain(path)
+            if self.map is not None:
+                self.map.close()
+            self.map, self.choosing = opened, True
+            self._show("choose", "Click two points on the shore to choose a coast area")
+
+    def _use(self, dem, header, place, note=""):
+        """Make a grid the model input, or keep the open one if it cannot be used."""
+        old = self.dem, self.header, self.terrain, self.place
+        self.dem, self.header, self.place = dem, header, place
+        try:
+            self._initialize()
+        except Exception:
+            self.dem, self.header, self.terrain, self.place = old
+            raise
+        self.target, self.choosing = None, False
+        cell = float(header["cellsize"])
+        self._show("ready", f"DEM loaded, {len(dem)} × {len(dem[0])} cells of {cell:g} m{note}")
+
+    # Coast area on the map of the open elevation file
+
+    def chooser(self):
+        if not self.choosing:
+            return None
+        m = self.map
+        return {"id": id(m), "bounds": m.bounds, "degrees": m.degrees, "cell": m.cell(),
+                "metres": m.metres_per_unit(), "assumed": m.assumed}
+
+    def _need_map(self):
+        if self.map is None or not self.choosing:
+            raise ValueError("Load a DEM first")
+        return self.map
+
+    def view(self, box, width, height):
+        z = self._need_map().view(box, width, height)
+        known = z[~np.isnan(z)]
+        sea, land = known[known <= 0], known[known > 0]
+        return {"z": base64.b64encode(z.astype("<f4").tobytes()).decode("ascii"),
+                "width": z.shape[1], "height": z.shape[0],
+                "limits": [float(np.percentile(sea, 2)) if len(sea) else 0.0,
+                           float(np.percentile(land, 98)) if len(land) else 0.0]}
+
+    def _area(self, points):
+        g = self.settings
+        inland = _number("Inland distance", g["inland"], True) * 1000
+        offshore = _number("Offshore distance", g["offshore"], True) * 1000
+        return self._need_map().area(points, inland, offshore)
+
+    def outline(self, points, values):
+        with self.lock:
+            self.update(values)
+            area = self._area(points)
+            return {"outline": self.map.outline(area), "length": area.length / 1000,
+                    "bearing": round(area.bearing)}
+
+    def use_area(self, points, values):
+        """Cut the chosen area from the open file and load it into the model."""
+        with self.lock:
+            self.update(values)
+            if self._active():
+                raise ValueError("Pause the simulation before loading another DEM")
+            source, area = self._need_map(), self._area(points)
+            cell = _number("Cell size", self.settings["cell"], True)
+            cell = int(cell) if cell.is_integer() else cell
+            dem, filled = source.cut(area, cell)
+            check_shoreline(dem, cell)
+            nx, ny = len(dem), len(dem[0])
+
+            def place(bottom, top):
+                if not source.located:
+                    return {}
+                rows = [v * cell - area.inland for v in (top, top, bottom, bottom)]
+                x, y = zip(*map(area.place, (0, nx * cell, 0, nx * cell), rows))
+                return {name: (lat, lon) for name, (lon, lat) in
+                        zip(("NW", "NE", "SW", "SE"), source.lonlat(x, y, area.crs))}
+            header = {"ncols": nx, "nrows": ny, "xllcorner": 0, "yllcorner": 0,
+                      "cellsize": cell, "nodata_value": -9999}
+            seabed = f", {filled:.0%} from the BCEM seabed" if filled and source.seabed else ""
+            self._use(dem, header, place,
+                      f", sea toward {area.bearing:.0f}° from north{seabed}")
 
     def _initialize(self, days=None):
+        cell = float(self.header["cellsize"])
         s = model.create_state(len(self.dem), len(self.dem[0]),
+                               cell_width=int(cell) if cell.is_integer() else cell,
                                reference_version=self.settings["profile"])
         water = self._apply(s, days) if days is not None else None
         model.load_dem(s, self.dem)
@@ -172,7 +271,7 @@ class Session:
         level = float(state.WaterLevel)
         return {
             "elevation": elevation,
-            "counter": state.counter,
+            "counter": state.counter // state.StepsPerDay,
             "water_level": level,
             "waterline": viz.sea_connected_waterline(
                 elevation, level + max(0.0, float(state.WDThreshold))),
@@ -186,7 +285,7 @@ class Session:
         with self.lock:
             self.require_saveable()
             io.write_dem(path, self.state, self.header)
-            self._show(self.phase, f"Saved DEM after day {self.state.counter}")
+            self._show(self.phase, f"Saved DEM after day {self.frame['counter']}")
 
     def require_saveable(self):
         if self.state is None:
@@ -207,6 +306,8 @@ class Session:
             self.update(values)
             if self.state is None:
                 self.load({})
+                if self.state is None:
+                    raise ValueError("Choose a coast area on the map first")
             days = _whole("Simulate for", self.settings["days"])
             every = _whole("Update map every", self.settings["map_interval"])
             s = self.state
@@ -225,8 +326,8 @@ class Session:
                         "Reload DEM with a longer run for stepped sea-level rise")
                 if s.WaveIn == 3:
                     self._manual_wave(s)
-                s.StopAfter = s.counter + days - 1
-            start = s.counter
+                s.StopAfter = s.counter + days * s.StepsPerDay - 1
+            start = s.counter // s.StepsPerDay
             self.target = start + days
             cells = max(1, s.xmax * s.ymax)
             self._events = queue.Queue(maxsize=max(4, min(192, 48_000_000 // (cells * 32))))
@@ -258,16 +359,19 @@ class Session:
                     if state.reference_version == "executable"
                     else model.rand_zero_to_one)
             reason = "complete"
-            while state.counter < target:
+            per_day = state.StepsPerDay
+            while state.counter < target * per_day:
                 if self._stop.is_set():
                     reason = "paused"
                     break
                 before = state.counter
                 proceed = model.advance_wave_cycle(state, draw=draw)
-                if state.counter == before or (not proceed and state.counter < target):
+                if (state.counter < before + per_day
+                        or (not proceed and state.counter < target * per_day)):
                     reason = "stopped"
                     break
-                if state.counter < target and (state.counter - start) % every == 0:
+                day = state.counter // per_day
+                if day < target and (day - start) % every == 0:
                     self._publish(("frame", self._capture(state)))
             self._publish((reason, self._capture(state)))
         except Exception as exc:
@@ -321,6 +425,10 @@ class Session:
 
     def close(self):
         self._stop.set()
+        with self.lock:
+            if self.map is not None:
+                self.map.close()
+                self.map = None
 
     # Snapshots for the window
 
@@ -335,13 +443,15 @@ class Session:
         self.error = {"id": self.error_id, "title": title, "text": text}
 
     def _corners(self, bottom, top):
-        """Geographic corner labels, available only for a DEM with a .prj file."""
+        """Geographic corner labels, available only for a DEM with a known location."""
         known = self.terrain["corners"]
         if (bottom, top) not in known:
+            places = (self.place(bottom, top) if self.place else
+                      viz.geographic_corners(self.terrain["path"], self.header,
+                                             bottom=bottom, top=top))
             known[bottom, top] = {
                 name: viz.corner_text(*place) for name, place in
-                viz.geographic_corners(self.terrain["path"], self.header,
-                                       bottom=bottom, top=top).items()}
+                places.items()}
         return known[bottom, top]
 
     def snapshot(self, seen_frame=None):
@@ -350,7 +460,8 @@ class Session:
             day = self.frame["counter"] if self.frame else 0
             data = {"phase": self.phase, "message": self.message, "day": day,
                     "target": self.target, "running": self.running,
-                    "error": self.error, "frame_id": self.frame_id}
+                    "error": self.error, "frame_id": self.frame_id,
+                    "choosing": self.chooser()}
             if self.frame is None or seen_frame == self.frame_id:
                 return data
             t, f = self.terrain, self.frame
@@ -362,6 +473,7 @@ class Session:
             data["map"] = {
                 "nx": t["nx"], "ny": t["ny"], "cell": t["cell"],
                 "initial": t["coast"], "current": f["waterline"],
+                "compass": self.place is None,
                 "level": f["water_level"], "limits": t["limits"],
                 "rows": {"focus": focus, "full": (0, t["ny"])},
                 "corners": {"focus": self._corners(*focus),

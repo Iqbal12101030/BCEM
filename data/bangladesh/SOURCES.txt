@@ -1,0 +1,23 @@
+Bangladesh elevation data in BCEM
+
+Land: land_1.tif to land_4.tif, joined by bangladesh.vrt
+  GEDTM30 v1.2, 1 arc-second (about 30 m), heights in metres above EGM2008.
+  Ho, Y. et al. (2025).
+  GEDTM30: global ensemble digital terrain model at 30 m and derived multiscale terrain variables.
+  PeerJ 13, e19673. https://doi.org/10.7717/peerj.19673
+  Data: https://doi.org/10.5281/zenodo.18887460. License: CC BY 4.0.
+  Changes: cut to 88.00-92.75 E and 20.40-26.75 N; land more than about 5 km outside
+  Bangladesh removed, except that all land is kept south of 23.20 N
+  between 89.00 and 92.36 E, so that every island and char is included; blank sea cells stored as 0 m; heights stored in steps of 0.1 m,
+  the step of the original file. No height was altered.
+
+Seabed: seabed.tif
+  GEBCO_2026 Grid, 15 arc-seconds (about 450 m), heights in metres relative to mean sea level;
+  some shallow areas use other vertical references. Not for navigation. Public domain.
+  GEBCO Bathymetric Compilation Group 2026. https://doi.org/10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa
+  Changes: cut to the area above. No height was altered.
+
+Joining in BCEM
+  GEDTM30 shows water as 0 m or blank. BCEM takes the depth there from GEBCO. Where GEBCO is
+  above 0 m in such a cell, BCEM uses 0 m, so the shoreline is the GEDTM30 shoreline.
+  The two vertical references are not adjusted to each other.

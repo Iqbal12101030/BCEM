@@ -18,9 +18,23 @@
     <div class="scroll">
       <fieldset>
         <legend>Terrain</legend>
-        <label for="dem_path">Elevation grid (100 m ASCII)</label>
-        <div class="file"><input id="dem_path" spellcheck="false" placeholder="Select a file"><button type="button" data-command="browse">Browse</button></div>
+        <div class="choice two">
+          <label><input type="radio" name="dem_source" value="bangladesh"><span>Bangladesh</span></label>
+          <label><input type="radio" name="dem_source" value="file"><span>Other DEM</span></label>
+        </div>
+        <div id="dem-file">
+          <label for="dem_path">Elevation file</label>
+          <div class="file"><input id="dem_path" spellcheck="false" placeholder="Select a file"><button type="button" data-command="browse">Browse</button></div>
+        </div>
         <button type="button" class="wide" data-command="load">Load DEM</button>
+        <div id="area" hidden>
+          <div class="fields three">
+            <div><label for="inland">Inland</label><span class="unit" data-unit="km"><input id="inland" inputmode="decimal"></span></div>
+            <div><label for="offshore">Offshore</label><span class="unit" data-unit="km"><input id="offshore" inputmode="decimal"></span></div>
+            <div><label for="cell">Cell size</label><span class="unit" data-unit="m"><input id="cell" inputmode="decimal"></span></div>
+          </div>
+          <button type="button" class="wide primary" data-command="use">Use this area</button>
+        </div>
       </fieldset>
       <fieldset>
         <legend>Simulation</legend>
@@ -76,6 +90,7 @@
     </div>
   </form>
   <section aria-label="Map">
+    <div id="hint" hidden><b>Choose a coast area.</b> Zoom with the mouse wheel, drag to move, then click two points on the shore.<span id="area-text"></span><button type="button" id="whole">Whole map</button></div>
     <div id="layers">
       <label><input type="checkbox" id="show-initial" checked><i class="initial"></i>Initial shoreline (z = 0 m)</label>
       <label><input type="checkbox" id="show-current" checked><i class="current"></i>Current shoreline</label>
@@ -83,7 +98,7 @@
       <label><input type="checkbox" id="show-scale" checked>Color scale</label>
       <canvas id="scale"></canvas>
     </div>
-    <div id="map-area"><canvas id="map"></canvas><p id="empty">Load a 100 m ASCII DEM to view the coast</p></div>
+    <div id="map-area"><canvas id="map"></canvas><p id="empty">Load a DEM to view the coast</p></div>
   </section>
 </main>
 <footer><span id="message"></span><span id="level"></span><span id="cursor"></span></footer>

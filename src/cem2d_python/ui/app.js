@@ -4,18 +4,21 @@ const key = new URLSearchParams(location.search).get("key") || "";
 const FONT = '"Segoe UI", system-ui, sans-serif';
 const PHASES = {
   empty: "Ready", ready: "Ready", running: "Running", pausing: "Pausing",
-  paused: "Paused", complete: "Complete", stopped: "Stopped",
+  choose: "Choose area", paused: "Paused", complete: "Complete", stopped: "Stopped",
 };
 const FRAME = 9;   // map frame width, px
 let config, status, map, plot, waiting = false, lastError = 0;
+let chooser = null;   // map for choosing a coast area
 
 /* Settings */
 
-const fields = () => Object.keys(config.settings).filter(name => name !== "wave_mode");
-const waveMode = () => document.querySelector("[name=wave_mode]:checked").value;
+const fields = () => Object.keys(config.settings).filter(name => !RADIOS.includes(name));
+const RADIOS = ["wave_mode", "dem_source"];
+const picked = name => document.querySelector(`[name=${name}]:checked`).value;
+const waveMode = () => picked("wave_mode");
 
 function readSettings() {
-  const values = { wave_mode: waveMode() };
+  const values = Object.fromEntries(RADIOS.map(name => [name, picked(name)]));
   for (const name of fields()) {
     values[name] = $(name).type === "checkbox" ? $(name).checked : $(name).value;
   }
@@ -24,6 +27,7 @@ function readSettings() {
 
 function showSettings() {
   const mode = waveMode();
+  $("dem-file").hidden = picked("dem_source") !== "file";
   $("wave-values").hidden = mode === "file";
   $("wave-record").hidden = mode !== "file";
   $("wave-values").classList.toggle("three", mode === "manual");
@@ -41,18 +45,23 @@ function problem(title, text) {
 
 const TITLES = {
   load: "DEM load failed", run: "Check the settings", save: "Save failed",
-  browse: "Browse failed", "browse-wave": "Browse failed", pause: "Pause failed",
+  use: "Area not loaded", browse: "Browse failed", "browse-wave": "Browse failed", pause: "Pause failed",
 };
+
+async function post(name, values) {
+  const reply = await fetch("/" + name, {
+    method: "POST", headers: { "X-BCEM-Key": key }, body: JSON.stringify(values),
+  });
+  return [reply.ok, await reply.json()];
+}
 
 async function command(name) {
   waiting = name !== "pause";
   showButtons();
   try {
-    const reply = await fetch("/" + name, {
-      method: "POST", headers: { "X-BCEM-Key": key }, body: JSON.stringify(readSettings()),
-    });
-    const data = await reply.json();
-    if (!reply.ok) problem(TITLES[name], data.error || "Unexpected error");
+    const [ok, data] = await post(name, name === "use"
+      ? { points: chooser.points, settings: readSettings() } : readSettings());
+    if (!ok) problem(TITLES[name], data.error || "Unexpected error");
     else if (data.path) {
       const field = $(name === "browse" ? "dem_path" : "wave_file");
       field.value = field.title = data.path;
@@ -71,7 +80,8 @@ function showButtons() {
   document.querySelectorAll("[data-command]").forEach(button => {
     const name = button.dataset.command;
     button.disabled = name === "pause" ? !running || status.phase === "pausing"
-      : running || waiting || (name === "save" && !map);
+      : running || waiting || (name === "save" && !map)
+      || (name === "run" && Boolean(chooser)) || (name === "use" && !(chooser && chooser.outline));
   });
 }
 
@@ -103,11 +113,12 @@ function showStatus() {
 
 function receive(data) {
   status = data;
+  choose(data.choosing);
   if (data.map) {
     map = data.map;
     const bytes = Uint8Array.from(atob(map.z), c => c.charCodeAt(0));
     map.z = new Float64Array(bytes.buffer);
-    draw();
+    if (!chooser) draw();
   }
   showStatus();
 }
@@ -217,7 +228,7 @@ function corners(c, p, labels) {
   c.textAlign = "left";
   c.textBaseline = "middle";
   for (const [name, place] of Object.entries(labels)) {
-    const text = `${name} ${place}`, width = c.measureText(text).width + 10;
+    const text = map.compass ? `${name} ${place}` : place, width = c.measureText(text).width + 10;
     const x = name[1] === "W" ? p.x0 + 6 : p.x0 + p.w - width - 6;
     const y = name[0] === "N" ? p.y0 + 6 : p.y0 + p.h - 24;
     c.fillStyle = "#fffe";
@@ -228,6 +239,7 @@ function corners(c, p, labels) {
 }
 
 function draw() {
+  if (chooser) return drawChooser();
   if (!map) return;
   $("empty").hidden = true;
   const name = $("focus").checked ? "focus" : "full";
@@ -291,12 +303,207 @@ function scale({ limits, min, max }) {
 
 function hover(event) {
   $("cursor").textContent = "";
-  if (!plot) return;
+  if (chooser || !plot) return;
   const x = Math.floor((event.offsetX - plot.x0) / plot.w * map.nx);
   const y = Math.ceil(plot.top - (event.offsetY - plot.y0) / plot.h * plot.rows) - 1;
   if (x < 0 || x >= map.nx || y < plot.bottom || y >= plot.top) return;
   const km = i => ((i + 0.5) * map.cell / 1000).toFixed(2);
   $("cursor").textContent = `Cursor  x ${km(x)} km   y ${km(y)} km   z ${map.z[x * map.ny + y].toFixed(2)} m`;
+}
+
+/* Choosing a coast area */
+
+const EDGE = 12;   // space around the chooser map, px
+
+function choose(info) {
+  if (!info) {
+    if (!chooser) return;
+    chooser = null;
+    $("area").hidden = $("hint").hidden = true;
+    $("layers").hidden = false;
+    $("map").classList.remove("choosing");
+    return requestAnimationFrame(draw);
+  }
+  if (chooser && chooser.id === info.id) return;
+  const [left, bottom, right, top] = info.bounds;
+  chooser = { ...info, points: [], outline: null, image: null,
+    stretch: info.degrees ? Math.cos((bottom + top) / 2 * Math.PI / 180) : 1 };
+  $("cell").value = Math.max(info.cell, 10);
+  $("area-text").textContent = info.assumed;
+  $("area").hidden = $("hint").hidden = $("layers").hidden = false;
+  $("layers").hidden = $("empty").hidden = true;
+  $("map").classList.add("choosing");
+  requestAnimationFrame(wholeMap);
+}
+
+/* x, y = map coordinates in the middle of the window; size = map units per pixel, north-south */
+function wholeMap() {
+  const [left, bottom, right, top] = chooser.bounds, box = $("map").getBoundingClientRect();
+  chooser.x = (left + right) / 2;
+  chooser.y = (bottom + top) / 2;
+  chooser.size = Math.max((right - left) * chooser.stretch / (box.width - 2 * EDGE),
+    (top - bottom) / (box.height - 2 * EDGE));
+  chooser.largest = chooser.size * 1.5;
+  moved();
+}
+
+const toScreen = ([x, y]) => {
+  const box = $("map").getBoundingClientRect();
+  return [box.width / 2 + (x - chooser.x) * chooser.stretch / chooser.size,
+    box.height / 2 - (y - chooser.y) / chooser.size];
+};
+
+function toMap(px, py) {
+  const box = $("map").getBoundingClientRect();
+  return [chooser.x + (px - box.width / 2) * chooser.size / chooser.stretch,
+    chooser.y - (py - box.height / 2) * chooser.size];
+}
+
+let timer, asked = 0;
+function moved() {
+  drawChooser();
+  clearTimeout(timer);
+  timer = setTimeout(loadView, 160);
+}
+
+async function loadView() {
+  if (!chooser) return;
+  const box = $("map").getBoundingClientRect(), turn = ++asked, current = chooser;
+  const [left, top] = toMap(0, 0), [right, bottom] = toMap(box.width, box.height);
+  const [ok, data] = await post("view", { box: [left, bottom, right, top],
+    width: Math.round(box.width), height: Math.round(box.height) });
+  if (turn !== asked || chooser !== current) return;
+  if (!ok) return problem("Map not drawn", data.error);
+  const z = new Float32Array(Uint8Array.from(atob(data.z), c => c.charCodeAt(0)).buffer);
+  const image = document.createElement("canvas"), [low, high] = data.limits;
+  image.width = data.width;
+  image.height = data.height;
+  const c = image.getContext("2d"), pixels = c.createImageData(data.width, data.height);
+  const shades = [config.sea, config.land].map(stops =>
+    Array.from({ length: 256 }, (_, i) => blend(stops, i / 255)));
+  for (let i = 0; i < z.length; i++) {
+    const v = z[i], sea = v < config.land_min, end = sea ? low : high;
+    const rgb = v !== v ? [236, 239, 241]
+      : shades[sea ? 0 : 1][end ? Math.max(0, Math.min(255, Math.round(255 * v / end))) : 0];
+    pixels.data[4 * i] = rgb[0];
+    pixels.data[4 * i + 1] = rgb[1];
+    pixels.data[4 * i + 2] = rgb[2];
+    pixels.data[4 * i + 3] = 255;
+  }
+  c.putImageData(pixels, 0, 0);
+  chooser.image = image;
+  chooser.corners = [[left, top], [right, bottom]];
+  drawChooser();
+}
+
+function drawChooser() {
+  const [c, width, height] = canvas("map");
+  c.fillStyle = "#eceff1";
+  c.fillRect(0, 0, width, height);
+  if (chooser.image) {
+    const [x0, y0] = toScreen(chooser.corners[0]), [x1, y1] = toScreen(chooser.corners[1]);
+    c.imageSmoothingEnabled = false;
+    c.drawImage(chooser.image, x0, y0, x1 - x0, y1 - y0);
+  }
+  if (chooser.outline) {
+    const corners = chooser.outline.map(toScreen);
+    c.beginPath();
+    corners.forEach(p => c.lineTo(...p));
+    c.closePath();
+    c.fillStyle = "#ffffff38";
+    c.fill();
+    c.strokeStyle = "#0f2a3d";
+    c.lineWidth = 2;
+    c.stroke();
+    const middle = [0, 1].map(k => (corners[0][k] + corners[1][k]) / 2);
+    c.font = `600 13px ${FONT}`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.lineWidth = 4;
+    c.strokeStyle = "#fff";
+    c.strokeText("Sea side", ...middle);
+    c.fillStyle = "#0f2a3d";
+    c.fillText("Sea side", ...middle);
+  }
+  const points = chooser.points.map(toScreen);
+  for (const [ink, line] of [["#fff", 6], ["#ed122e", 3]]) {
+    c.strokeStyle = c.fillStyle = ink;
+    c.lineWidth = line;
+    c.beginPath();
+    points.forEach(p => c.lineTo(...p));
+    c.stroke();
+    for (const p of points) {
+      c.beginPath();
+      c.arc(...p, line === 6 ? 7 : 5, 0, 7);
+      c.fill();
+    }
+  }
+  mapScale(c, height);
+}
+
+function mapScale(c, height) {
+  const metres = chooser.size * chooser.metres;
+  const length = step(metres * 480, 4), px = length / metres;
+  const text = length >= 1000 ? `${length / 1000} km` : `${length} m`;
+  c.fillStyle = "#fffd";
+  c.fillRect(14, height - 44, px + 20, 32);
+  c.fillStyle = "#1b2b36";
+  c.fillRect(24, height - 22, px, 3);
+  c.font = `12px ${FONT}`;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.fillText(text, 24 + px / 2, height - 32);
+}
+
+async function outline() {
+  if (!chooser || chooser.points.length < 2) return;
+  const current = chooser;
+  const [ok, data] = await post("outline", { points: chooser.points, settings: readSettings() });
+  if (chooser !== current) return;
+  chooser.outline = ok ? data.outline : null;
+  $("area-text").textContent = ok
+    ? `${data.length.toFixed(1)} km of coast, sea toward ${data.bearing}° from north` : data.error;
+  showButtons();
+  drawChooser();
+}
+
+let drag = null;
+function press(event) {
+  if (chooser && event.button === 0) drag = { x: event.offsetX, y: event.offsetY, far: false };
+}
+
+function slide(event) {
+  if (!chooser || !drag || !(event.buttons & 1)) return;
+  const dx = event.offsetX - drag.x, dy = event.offsetY - drag.y;
+  if (!drag.far && Math.hypot(dx, dy) < 4) return;
+  chooser.x -= dx * chooser.size / chooser.stretch;
+  chooser.y += dy * chooser.size;
+  drag = { x: event.offsetX, y: event.offsetY, far: true };
+  moved();
+}
+
+function release(event) {
+  if (chooser && drag && !drag.far) {
+    if (chooser.points.length > 1) chooser.points = [];
+    chooser.points.push(toMap(event.offsetX, event.offsetY));
+    chooser.outline = null;
+    showButtons();
+    drawChooser();
+    outline();
+  }
+  drag = null;
+}
+
+function wheel(event) {
+  if (!chooser) return;
+  event.preventDefault();
+  const [x, y] = toMap(event.offsetX, event.offsetY);
+  chooser.size = Math.min(chooser.largest, Math.max(chooser.largest / 5000,
+    chooser.size * Math.exp(Math.max(-120, Math.min(120, event.deltaY)) * 0.003)));
+  const [u, v] = toMap(event.offsetX, event.offsetY);
+  chooser.x += x - u;
+  chooser.y += y - v;
+  moved();
 }
 
 /* Start */
@@ -307,7 +514,9 @@ async function start() {
     if ($(name).type === "checkbox") $(name).checked = config.settings[name];
     else $(name).value = config.settings[name];
   }
-  document.querySelector(`[name=wave_mode][value=${config.settings.wave_mode}]`).checked = true;
+  for (const name of RADIOS) {
+    document.querySelector(`[name=${name}][value=${config.settings[name]}]`).checked = true;
+  }
   showSettings();
   $("settings").addEventListener("change", showSettings);
   $("settings").addEventListener("submit", event => event.preventDefault());
@@ -316,10 +525,17 @@ async function start() {
   $("layers").addEventListener("change", draw);
   $("map").addEventListener("mousemove", hover);
   $("map").addEventListener("mouseleave", () => { $("cursor").textContent = ""; });
+  $("map").addEventListener("pointerdown", press);
+  $("map").addEventListener("pointermove", slide);
+  $("map").addEventListener("pointerup", release);
+  $("map").addEventListener("wheel", wheel, { passive: false });
+  $("whole").addEventListener("click", wholeMap);
+  $("area").addEventListener("change", outline);
   new ResizeObserver(draw).observe($("map-area"));
   addEventListener("resize", draw);
   const events = new EventSource(`/events?key=${encodeURIComponent(key)}`);
   events.onmessage = event => receive(JSON.parse(event.data));
+  if (config.settings.dem_source === "bangladesh" && !config.started) command("load");
   events.onerror = () => { $("message").textContent = "BCEM is not running"; };
 }
 start();

@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import visualization as viz
+from . import terrain, visualization as viz
 from .session import Session
 
 UI = Path(__file__).resolve().parent / "ui"
@@ -48,7 +48,9 @@ def file_dialog(kind, day=0, current=""):
         else:
             path = filedialog.askopenfilename(
                 title="Elevation grid", filetypes=[
-                    ("ASCII DEM", "*.asc *.txt *.dat *.gz"), ("All files", "*")], **options)
+                    ("Elevation files", "*.tif *.tiff *.asc *.txt *.dat *.xyz *.img *.adf *.hgt "
+                     "*.dem *.dt0 *.dt1 *.dt2 *.bil *.flt *.grd *.nc *.vrt *.gz *.zip"),
+                    ("All files", "*")], **options)
     finally:
         root.destroy()
     return str(path or "")
@@ -59,6 +61,8 @@ class App:
 
     def __init__(self, dialog=file_dialog):
         self.session = Session()
+        if terrain.BANGLADESH.is_file():
+            self.session.settings["dem_source"] = "bangladesh"
         self.dialog = dialog
         self.key = secrets.token_urlsafe(24)
         self.closed = threading.Event()
@@ -95,13 +99,19 @@ class App:
             return {"path": self.ask("wave", 0, values.get("wave_file", ""))}
         if name == "load":
             session.load(values)
+        elif name == "view":
+            return session.view(values["box"], values["width"], values["height"])
+        elif name == "outline":
+            return session.outline(values["points"], values["settings"])
+        elif name == "use":
+            session.use_area(values["points"], values["settings"])
         elif name == "run":
             session.run(values)
         elif name == "pause":
             session.pause()
         elif name == "save":
             session.require_saveable()
-            path = self.ask("save", session.state.counter)
+            path = self.ask("save", session.frame["counter"])
             if path:
                 session.save(path)
         else:
@@ -176,7 +186,8 @@ class App:
                     return self._json(403, {})
                 if parts.path == "/config":
                     return self._json(200, {
-                        "settings": app.session.settings, "sea": viz.SEA_STOPS,
+                        "settings": app.session.settings,
+                        "started": app.session.phase != "empty", "sea": viz.SEA_STOPS,
                         "land": viz.LAND_STOPS, "land_min": viz.LAND_MIN})
                 if parts.path == "/events":
                     return self._events()
@@ -221,7 +232,7 @@ class App:
                     self._json(200, app.command(self.path.strip("/"), values))
                 except KeyError:
                     self._json(404, {"error": "Unknown command"})
-                except (ValueError, OSError, IndexError) as exc:
+                except (ValueError, OSError, IndexError, RuntimeError) as exc:
                     self._json(400, {"error": str(exc)})
 
         return Handler

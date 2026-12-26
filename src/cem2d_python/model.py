@@ -5,6 +5,8 @@
 import math
 import struct
 
+import numpy as np
+
 from .grid import (
     _grid_at, _clear_grid, zero_vars, find_beach_cells,
     find_tide_beach_cells, find_rock_cells, find_next_cell,
@@ -41,6 +43,18 @@ def create_state(xmax, ymax, cell_width=100, initial_depth=10, init_beach=25,
     executable = reference_version == "executable"
     if xmax < 6 or ymax < 5:
         raise ValueError("Grid is too small for CEM2D boundary/search routines")
+
+
+
+    # Time step for the cell size (stability of explicit shoreline change)
+    steps_per_day = max(1, math.ceil((100 / cell_width) ** 2))
+    # 100 m cells = 1 step in a day, as in the original CEM2D
+    # 30 m cells  = 12 steps in a day, because the stable time step falls with cell width squared
+
+
+
+
+
     s = SimpleNamespace(xmax=xmax, ymax=ymax, pbEnd=2*xmax,   #  pbEnd = periodic boundary end which means width of 2*map in column number
                         xDisplayStart=xmax//2, xDisplayEnd=(3*xmax)//2,
                         MaxBeachLength=xmax*ymax,
@@ -50,7 +64,7 @@ def create_state(xmax, ymax, cell_width=100, initial_depth=10, init_beach=25,
                         # Coast profile
                         CellWidth=cell_width,         # width of one square cell (m)
                         InitialDepth=initial_depth,   # sea floor depth at row InitBeach (m)
-                        InitBeach=init_beach,         # row number where the depth is InitialDepth
+                        InitBeach=init_beach*100/cell_width,  # row where the depth is InitialDepth (2.5 km from the first row)
                         DepthShoreface=10,            # minimum depth of the shoreface due to wave action (m)
                         ShelfSlope=0.1,               # slope of the continental shelf (m/m)
                         ShorefaceSlope=0.01,          # slope of the shoreface, the sea floor near the beach (m/m)
@@ -74,13 +88,14 @@ def create_state(xmax, ymax, cell_width=100, initial_depth=10, init_beach=25,
 
 
                         # Time and waves
-                        TimeStepValue=1,                           # length of one step (days)
+                        StepsPerDay=steps_per_day,                 # steps in one day, more for smaller cells
+                        TimeStepValue=1/steps_per_day,             # length of one step (days)
                         WaveAngle=0.0,                             # wave direction now (radians, 0 = straight to the coast)
                         Period=12.0 if executable else 8.0,        # offshore wave period (s)
                         OffShoreWvHt=0.5 if executable else 1.7,   # offshore wave height (m)
                         WaveIn=0 if executable else 3,             # wave input: 0 random, 1 bins, 2 wave file, 3 manual
                         coastrotation=0.0,                         # angle added to every wave direction (degrees)
-                        Duration=1.0,                              # steps run with the same wave
+                        Duration=float(steps_per_day),             # steps run with the same wave (one day)
                         Asym=0.0,                                  # random waves: share with a positive angle (0 to 1)
                         Highness=0.0,                              # random waves: share below 45 degrees (0 to 1)
                         waveperiodchange=1.0,                      # manual wave period is multiplied by this
@@ -237,10 +252,8 @@ def periodic_boundary_copy(s):  #  53–78 is copied into 0–25, and 26–52 in
     grids = [getattr(s, name) for name in names]
     for start, stop, offset in ((s.xmax, s.xDisplayEnd, -s.xmax),
                                 (s.xDisplayStart, s.xmax, s.xmax)):
-        for x in range(start, stop):
-            for y in range(s.ymax):
-                for grid in grids:
-                    grid[x + offset][y] = grid[x][y]
+        for grid in grids:
+            grid[start + offset:stop + offset] = grid[start:stop]
 
 
 # ==========================================================================
@@ -256,11 +269,11 @@ def configure_water_levels(s, low_tide=0.0, high_water_height=0.0,
 
 
         # Tide (straight-line rise and fall)
-        rate = 4380
+        rate = 4380 * s.StepsPerDay
         inc = s.HighWaterHeight / rate
         # inc             = water level change in one step (m)
         # HighWaterHeight = tidal range, height of high tide above low tide (m)
-        # rate            = steps from low tide to high tide, 4380 is the original CEM2D value
+        # rate            = steps from low tide to high tide, 4380 days is the original CEM2D value
 
 
 
@@ -281,7 +294,7 @@ def configure_water_levels(s, low_tide=0.0, high_water_height=0.0,
 
 
     if s.DoSLR == 1:
-        s.SLR, s.SLRrate = slr, slr_years*365
+        s.SLR, s.SLRrate = slr, slr_years*365*s.StepsPerDay
         if s.SLRrate <= 0:
             raise ValueError("SLR rate must be positive")
         value = 0.0
@@ -292,7 +305,7 @@ def configure_water_levels(s, low_tide=0.0, high_water_height=0.0,
             increment = s.SLR / s.SLRrate
             # increment = rise in one step (m)
             # SLR       = total rise (m)
-            # SLRrate   = slr_years * 365 = number of steps for that rise
+            # SLRrate   = slr_years * 365 * StepsPerDay = number of steps for that rise
 
 
 
@@ -434,10 +447,7 @@ def _cs_copysign(x, y):
 # Find tide beach
 def find_tide_beach(s):
     """Find tide beach"""
-    for y in range(s.ymax):
-        for x in range(s.pbEnd):
-            s.AboveWater[x][y] = int(s.TElevationDomain[x][y] >=
-                                    s.WaterLevel + s.maxDomainDepth + s.WDThreshold)
+    s.AboveWater[:] = s.TElevationDomain >= s.WaterLevel + s.maxDomainDepth + s.WDThreshold
 
 
 # Local shoreline orientation
@@ -509,26 +519,39 @@ def determine_angles(s):
 
 
 
+# Path of a wave ray, in cells from its starting point
+def _wave_ray(s):
+    """Columns, rows and shadow heights along the ray toward the incoming wave"""
+    key = s.WaveAngle, s.ShadowStepDistance, s.ymax, s.pbEnd
+    if getattr(s, "RayKey", None) != key:
+        steps = np.arange(1, int((s.ymax + s.pbEnd + 2) / s.ShadowStepDistance) + 1)
+        dy = np.rint(steps * s.ShadowStepDistance * math.cos(s.WaveAngle)).astype(int)
+        dx = np.rint(-steps * s.ShadowStepDistance * math.sin(s.WaveAngle)).astype(int)
+        new = np.ones(len(steps), bool)
+        new[1:] = (np.diff(dx) != 0) | (np.diff(dy) != 0)   # each cell of the ray once
+        dx, dy = dx[new], dy[new]
+        rise = np.array([abs(_divide(int(d), math.tan(s.WaveAngle))) for d in dx])
+        s.Ray, s.RayKey = (dx, dy, rise), key
+    return s.Ray
+
+
 # Find if in shadow
 def find_if_in_shadow(s, xin, yin, shad_max):
     """Find if in shadow"""
-    xcheck, ycheck, iteration = xin, yin, 1
-    while ycheck < shad_max and -1 < xcheck < s.pbEnd:
-        ydistance = iteration * s.ShadowStepDistance * math.cos(s.WaveAngle)
-        ycheck = yin + round(ydistance)
-        xdistance = -iteration * s.ShadowStepDistance * math.sin(s.WaveAngle)
-        xcheck = xin + round(xdistance)
-        if ycheck >= s.ymax - 1 or xcheck >= s.pbEnd - 1:
-            return "n"
-        if ycheck < 0 or xcheck < 0:
-            return "n"
-        if (s.AboveWater[xcheck][ycheck] == 1 and
-                ycheck + 1 > yin + s.AboveWater[xin][yin] +
-                abs(_divide(xcheck - xin, math.tan(s.WaveAngle))) and
-                -1 < xcheck < s.pbEnd - 1):
-            return "y"
-        iteration += 1
-    return "n"
+    if not (yin < shad_max and -1 < xin < s.pbEnd):
+        return "n"
+    dx, dy, rise = _wave_ray(s)
+    x, y = xin + dx, yin + dy
+    outside = (y >= s.ymax - 1) | (x >= s.pbEnd - 1) | (y < 0) | (x < 0)
+    stop = int(outside.argmax()) if outside.any() else len(x)   # the ray leaves the grid here
+    beyond = y[:stop] >= shad_max
+    if beyond.any():
+        stop = int(beyond.argmax()) + 1
+    x, y = x[:stop], y[:stop]
+    blocked = ((s.AboveWater[x, y] == 1) &
+               (y + 1 > yin + s.AboveWater[xin, yin] + rise[:stop]))
+    # blocked = land on the ray that is high enough in the grid to stop the wave
+    return "y" if blocked.any() else "n"
 
 
 # Shadow sweep
@@ -970,22 +993,19 @@ def transport_sediment_sweep(s, draw=rand_zero_to_one):
 def volume_recal(s):
     """Sediment volume balance"""
     area = s.CellWidth * s.CellWidth
-    for y in range(s.ymax - 1, -1, -1):
-        for x in range(s.pbEnd):
 
 
-            # New sand volume and height of each cell
-            s.VolumeChange[x][y] *= area                   # volume change (m3) = height change * cell area
-            s.Volume[x][y] += s.VolumeChange[x][y]         # new volume = old volume + change
-            s.TElevationCS[x][y] = s.Volume[x][y] / area   # sand thickness (m) = volume / cell area
-            s.TElevationDomain[x][y] = s.TElevationCS[x][y] + s.DomainDepthCS[x][y]  # height of top surface = sand thickness + floor height
+    # New sand volume and height of every cell
+    s.VolumeChange *= area                    # volume change (m3) = height change * cell area
+    s.Volume += s.VolumeChange                # new volume = old volume + change
+    s.TElevationCS[:] = s.Volume / area       # sand thickness (m) = volume / cell area
+    s.TElevationDomain[:] = s.TElevationCS + s.DomainDepthCS  # height of top surface = sand thickness + floor height
 
 
 
 
-            # Land (1) or water (0)
-            s.AboveWater[x][y] = int(s.TElevationDomain[x][y] >=
-                                    s.WaterLevel + s.maxDomainDepth + s.WDThreshold)
+    # Land (1) or water (0)
+    s.AboveWater[:] = s.TElevationDomain >= s.WaterLevel + s.maxDomainDepth + s.WDThreshold
 
 
 
@@ -1002,59 +1022,55 @@ def volume_recal(s):
 
 
 # Depth and elevation update
-def depth_elevation(s):
-    """Depth and elevation update"""
-    area = s.CellWidth * s.CellWidth
-    for y in range(s.ymax - 1, -1, -1):
-        for x in range(s.pbEnd):
-            s.TElevationCS[x][y] += s.SedimentChange[x][y]
-            if s.TElevationCS[x][y] < 0:
-                s.TElevationCS[x][y] = 0
-            s.TElevationDomain[x][y] = s.TElevationCS[x][y] + s.DomainDepthCS[x][y]
-            s.Volume[x][y] = s.TElevationCS[x][y] * area
-            s.AboveWater[x][y] = int(s.TElevationDomain[x][y] >=
-                                    s.WaterLevel + s.maxDomainDepth + s.WDThreshold)
-    _clear_grid(s.SedimentChange)
+def depth_elevation(s, first=0, last=None):
+    """Depth and elevation update of columns first to last"""
+    part = slice(first, last)
+    thickness = s.TElevationCS[part] + s.SedimentChange[part]
+    thickness[thickness < 0] = 0
+    s.TElevationCS[part] = thickness
+    s.TElevationDomain[part] = thickness + s.DomainDepthCS[part]
+    s.Volume[part] = thickness * (s.CellWidth * s.CellWidth)
+    s.AboveWater[part] = (s.TElevationDomain[part] >=
+                          s.WaterLevel + s.maxDomainDepth + s.WDThreshold)
+    s.SedimentChange[part] = 0
 
 
-# Landslide cell
-def _landslide_cell(s, x, y):
-    neighbors = ((x, y + 1), (x + 1, y), (x, y - 1), (x - 1, y))
-    height = [0.0] * 4
-    stable = [0.0] * 4
+# Landslide cells
+def _landslide_cell(s, x, first, last):
+    """Slope relaxation of the cells first to last - 1 in column x"""
+    z, sand = s.TElevationDomain, s.SedimentChange
 
 
     # Critical slope rule (Leach et al. 2021, Eq. 3)
-    critical_height = 1.01   # sand slides when the height difference between two cells is more than this (m)
-    for n in range(3):       # checks the first 3 of the 4 neighbours, as in the original CEM2D
-        nx, ny = neighbors[n]
-        height[n] = max(0.0, s.TElevationDomain[x][y] - s.TElevationDomain[nx][ny])
-        stable[n] = max(0.0, (height[n] - critical_height) / 2)
-    # height = how much higher this cell is than its neighbour (m)
-    # stable = half of the extra height above the critical height (m)
+    critical_height = 1.01 * s.CellWidth / 100   # sand slides when the height difference between two cells is more than this (m)
+    neighbors = (z[x, first + 1:last + 1], z[x + 1, first:last], z[x, first - 1:last - 1])   # 3 of the 4 neighbours, as in the original CEM2D
+    height = [np.maximum(0.0, z[x, first:last] - neighbor) for neighbor in neighbors]
+    stable = [np.maximum(0.0, (h - critical_height) / 2) for h in height]
+    # critical_height = 1.01 m for 100 m cells, so the critical slope is the same for every cell size
+    # height          = how much higher this cell is than its neighbour (m)
+    # stable          = half of the extra height above the critical height (m)
 
 
 
 
     # Sand that slides to each neighbour
-    total = sum(stable[:3])
-    available = max(height) / 2   # half of the largest height difference (m)
-    change = [0.0] * 4
+    total = stable[0] + stable[1] + stable[2]
+    available = np.maximum(np.maximum(height[0], height[1]), height[2]) / 2   # half of the largest height difference (m)
     count = 0.0
+    change = []
     for n in range(3):
-        percent = _divide(stable[n], total) * 100   # share of this neighbour (%)
-        if math.isnan(percent) or height[n] == 0:
-            percent = 0.0
-        change[n] = min((percent / 100 * available) / 2, stable[n])   # sand height given to this neighbour (m)
-        count += change[n]
+        percent = np.where(total > 0, stable[n] / np.where(total > 0, total, 1.0), 0.0) * 100   # share of this neighbour (%)
+        change.append(np.minimum((percent / 100 * available) / 2, stable[n]))   # sand height given to this neighbour (m)
+        count = count + change[n]
 
 
 
 
     # This cell loses what its neighbours gain
-    s.SedimentChange[x][y] -= count
-    for n, (nx, ny) in enumerate(neighbors):
-        s.SedimentChange[nx][ny] += change[n]
+    sand[x, first + 1:last + 1] += change[0]
+    sand[x, first:last] -= count
+    sand[x, first - 1:last - 1] += change[2]
+    sand[x + 1, first:last] += change[1]
 
 
 
@@ -1081,9 +1097,8 @@ def oops_im_landsliding(s):
     if s.counter % interval == 0:
         for repeat in range(2):
             for x in range(2, s.pbEnd - 2):
-                for y in range(2, s.ymax - 2):
-                    _landslide_cell(s, x, y)
-                depth_elevation(s)
+                _landslide_cell(s, x, 2, s.ymax - 2)
+                depth_elevation(s, *((0, None) if x == 2 else (x, x + 2)))
 
 
 
@@ -1098,7 +1113,7 @@ def oops_im_landsliding(s):
 def shoreline_landslide(s):
     """Shoreline slope relaxation"""
     for i in range(1, s.TotalBeachCells - 1):
-        _landslide_cell(s, s.X[i], s.Y[i])
+        _landslide_cell(s, s.X[i], s.Y[i], s.Y[i] + 1)
     depth_elevation(s)
 
 
@@ -1133,10 +1148,8 @@ def do_sink(s, draw=rand_zero_to_one):
 def advance_morphology(s, draw=rand_zero_to_one):
     """Morphology timestep"""
     # STEP 1: save current volumes and clear the change table.
-    for y in range(s.ymax-1, -1, -1):
-        for x in range(s.pbEnd):
-            s.PreviousVolume[x][y] = s.Volume[x][y]
-            s.VolumeChange[x][y] = 0.0
+    s.PreviousVolume[:] = s.Volume
+    s.VolumeChange[:] = 0.0
     # STEP 2: set the water level for this step.
     if s.DoTides == 1:
         s.WLCount += 1

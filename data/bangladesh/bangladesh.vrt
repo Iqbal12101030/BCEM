@@ -1,0 +1,41 @@
+<VRTDataset rasterXSize="17100" rasterYSize="22860">
+  <SRS>EPSG:4326</SRS>
+  <GeoTransform>87.99986111131878, 0.00027777777777799305, 0.0, 26.750138888843743, 0.0, -0.00027777777777799305</GeoTransform>
+  <VRTRasterBand dataType="Int16" band="1">
+    <NoDataValue>-32768</NoDataValue>
+    <UnitType>metre</UnitType>
+    <Scale>0.1</Scale>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">land_1.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="17100" RasterYSize="8192" DataType="Int16" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="17100" ySize="8192" />
+      <DstRect xOff="0" yOff="0" xSize="17100" ySize="8192" />
+      <NODATA>-32768</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">land_2.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="17100" RasterYSize="3584" DataType="Int16" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="17100" ySize="3584" />
+      <DstRect xOff="0" yOff="8192" xSize="17100" ySize="3584" />
+      <NODATA>-32768</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">land_3.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="17100" RasterYSize="3584" DataType="Int16" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="17100" ySize="3584" />
+      <DstRect xOff="0" yOff="11776" xSize="17100" ySize="3584" />
+      <NODATA>-32768</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">land_4.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="17100" RasterYSize="7500" DataType="Int16" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="17100" ySize="7500" />
+      <DstRect xOff="0" yOff="15360" xSize="17100" ySize="7500" />
+      <NODATA>-32768</NODATA>
+    </ComplexSource>
+  </VRTRasterBand>
+</VRTDataset>
