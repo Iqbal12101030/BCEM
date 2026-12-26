@@ -21,9 +21,7 @@ LAND_MIN = 0.005
 def elevation_matrix(state):
     """Central N-column DEM, x-major and south-up, relative to DEM datum."""
     datum = state.maxDomainDepth
-    return [[float(state.TElevationDomain[x][y] - datum)
-             for y in range(state.ymax)]
-            for x in range(state.xDisplayStart, state.xDisplayEnd)]
+    return (state.TElevationDomain[state.xDisplayStart:state.xDisplayEnd] - datum).tolist()
 
 
 def range_for_elevations(elevation, bottom=0, top=None):

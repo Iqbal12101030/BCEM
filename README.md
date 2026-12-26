@@ -8,29 +8,27 @@ BCEM is a Python version of CEM2D (Leach et al., 2021).
 
 ## Run on Windows
 
-1. Install Python 3.12 with Tkinter.
+1. Install Python 3.12 or newer with Tkinter.
 2. Download and extract this repository.
-3. Open **`Start_BCEM.bat`**.
-4. Select **Browse** to choose an elevation grid, then **Load DEM**. An example is in `data/cem2d-quickstart`.
-5. Choose the simulation duration and map interval, then select **Run**.
+3. Open **`Start_BCEM.bat`**. The first start needs internet to install NumPy and rasterio.
+4. The Bangladesh map opens. Zoom with the mouse wheel, drag to move, and click two points on the shore.
+5. Set the inland and offshore distances and the cell size, then select **Use this area**.
+6. Choose the simulation duration and map interval, then select **Run**.
 
-BCEM opens in its own Microsoft Edge window and works without internet. Closing the window stops BCEM. The map shows the initial and current shorelines, with distances in km. **Pause** finishes the current calculation safely. **Save DEM** exports the simulated grid.
+To use another file, choose **Other DEM**, **Browse** and **Load DEM**.
+
+BCEM opens in its own Microsoft Edge window and works without internet after the first start. Closing the window stops BCEM. The map shows the initial and current shorelines, with distances in km. **Pause** finishes the current calculation safely. **Save DEM** exports the simulated grid.
 
 ## Input
 
-- ESRI ASCII elevation grid: `.asc`, properly formatted `.txt` or `.dat`, or gzip-compressed ASCII.
-- **100 m** square cells and complete elevation data (no missing cells).
+- **Built-in Bangladesh DEM:** land at about 30 m (GEDTM30 v1.2) and seabed at about 450 m (GEBCO_2026). See [sources and changes](data/bangladesh/SOURCES.txt).
+- **Other DEMs:** GeoTIFF, ESRI ASCII, ERDAS Imagine, ArcGIS grid, SRTM, netCDF, XYZ and other raster formats that GDAL reads, also inside `.zip` or `.gz`.
+- A complete grid in metres with square cells and the sea at the top loads directly. For any other DEM, choose a coast area on its map.
 - Wave conditions; optional tide and sea-level rise settings.
 
-Export ArcGIS rasters using **Raster to ASCII** before loading them.
+## Cell size
 
-## Optional package
-
-```powershell
-py -3 -m pip install pyproj
-```
-
-pyproj enables optional geographic coordinate labels. It is not required for numerical simulation.
+The model was verified against CEM2D with 100 m cells only. For smaller cells BCEM keeps the same critical slope and shortens the time step with the square of the cell size: 1 step per day at 100 m, 12 steps per day at 30 m. Results at other cell sizes need their own calibration and validation.
 
 ## Tests
 

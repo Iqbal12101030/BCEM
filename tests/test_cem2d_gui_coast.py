@@ -142,8 +142,8 @@ class SessionTests(unittest.TestCase):
         s = self.session
         s.load({"dem_path": str(self.dem)})
         other = self.folder / "cells.asc"
-        other.write_text(self.dem.read_text().replace("cellsize 100", "cellsize 50"))
-        with self.assertRaisesRegex(ValueError, "100 m"):
+        other.write_text("not an elevation grid")
+        with self.assertRaisesRegex(ValueError, "could not read"):
             s.load({"dem_path": str(other)})
         self.assertEqual((len(s.dem), s.phase), (12, "ready"))
 
@@ -205,7 +205,7 @@ class WindowTests(unittest.TestCase):
                 if line.startswith(b"data: "):
                     return json.loads(line[6:])
         self.assertEqual(following()["phase"], "empty")
-        self.post("load", {"dem_path": path})
+        self.post("load", {"dem_source": "file", "dem_path": path})
         first = following()
         self.assertEqual((first["phase"], first["day"]), ("ready", 0))
         area = first["map"]

@@ -9,22 +9,17 @@ def _grid_at(grid, x, y):
 
 
 def _clear_grid(grid):
-    for col in grid:
-        for y in range(len(col)):
-            col[y] = 0
+    grid[:] = 0
 
 
 def zero_vars(s):
     """Zero vars"""
-    for z in range(s.MaxBeachLength):
-        for name in ("X", "Y", "XRock", "YRock", "XBehind", "YBehind",
-                     "XRockBehind", "YRockBehind"):
-            getattr(s, name)[z] = -1
-        s.InShadow[z] = "?"
-        s.ShorelineAngle[z] = -999
-        s.UpWind[z] = "?"
-        s.VolumeAcrossBorder[z] = 0.0
-        s.ActualVolumeAcross[z] = 0.0
+    n = s.MaxBeachLength
+    for value, names in ((-1, "X Y XRock YRock XBehind YBehind XRockBehind YRockBehind"),
+                         ("?", "InShadow UpWind"), (-999, "ShorelineAngle"),
+                         (0.0, "VolumeAcrossBorder ActualVolumeAcross")):
+        for name in names.split():
+            getattr(s, name)[:n] = [value] * n
 
 
 def find_beach_cells(s, x_start):
@@ -406,6 +401,11 @@ def find_next_cell(s, x, y, z):
             s.BehindX = s.NextX
             s.BehindY = s.NextY - 1
             return
+    # Tip of a one-cell-wide spit: follow its other side back
+    s.NextX = s.X[z - 1]
+    s.NextY = s.Y[z - 1]
+    s.BehindX = max(0, s.NextX - 1)
+    s.BehindY = s.NextY
 
 
 def find_next_tide_cell(s, x, y, z):
