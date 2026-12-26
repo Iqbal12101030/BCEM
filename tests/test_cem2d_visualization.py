@@ -1,14 +1,13 @@
 """Independent, GUI-free checks of scientifically correct coastline display.
 
-These checks must pass without Tk or pyproj; both are optional
-for testing or georeferenced display. No numerical CEM2D code is modified.
+These checks must pass without Tk, which is optional for testing. No numerical CEM2D code is modified.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
-import sys
 import unittest
+
+from rasterio.crs import CRS
 
 from test_cem2d_core import ROOT
 from cem2d_python import model, visualization as v
@@ -26,14 +25,9 @@ class CoastalVisualizationTests(unittest.TestCase):
         self.assertEqual(domain, [[1750.0, 1742.0], [1755.5, 1749.0]])
 
     def test_bathymetry_and_land_have_distinct_palettes(self):
-        limits = (-20.0, 14.0)
-        for z in (-20, -5, -0.001, 0, 0.004):
-            color = v.color_for_elevation(z, *limits)
-            red, green, blue = (int(color[i:i+2], 16) for i in (1, 3, 5))
+        for _, (red, green, blue) in v.SEA_STOPS:
             self.assertGreater(blue, red, "Bathymetry must be rendered in blue")
-        for z in (v.LAND_MIN, 2, 8, 14):
-            color = v.color_for_elevation(z, *limits)
-            red, green, blue = (int(color[i:i+2], 16) for i in (1, 3, 5))
+        for _, (red, green, blue) in v.LAND_STOPS:
             self.assertGreater(red, green, "Land should be earth-toned")
             self.assertGreater(green, blue, "Land should not be green")
 
@@ -47,22 +41,10 @@ class CoastalVisualizationTests(unittest.TestCase):
         self.assertTrue(-60 <= low <= -55 and 135 <= high <= 140, (low, high))
         low, high = v.range_for_elevations(dem, 121, 161)
         self.assertTrue(-19 <= low <= -18 and 19 <= high <= 20, (low, high))
-        self.assertNotEqual(v.color_for_elevation(1, low, high),
-                            v.color_for_elevation(10, low, high))
         # Uniform, one-sided and mostly zero terrain remain drawable.
         self.assertEqual(v.range_for_elevations([[3.0, 3.0]]), (0.0, 3.0))
         self.assertEqual(v.range_for_elevations([[0.0] * 99 + [4.0]]),
                          (0.0, 4.0))
-
-    def test_colors_split_water_and_land_at_the_model_water_level(self):
-        limits = (-10.0, 5.0)
-
-        def is_water(z, level):
-            color = v.color_for_elevation(z, *limits, level)
-            return int(color[5:], 16) > int(color[1:3], 16)
-        for level in (-1.5, 0.0, 1.115, 4.0, 20.0):
-            for z in (-9.0, -1.0, 0.0, 0.4, 1.1, 1.13, 4.5, 30.0):
-                self.assertEqual(is_water(z, level), z < level + v.LAND_MIN, (z, level))
 
     def test_shoreline_geometry_is_interpolated_without_invented_coast(self):
         grid = [[y - 2.5 for y in range(7)] for x in range(5)]
@@ -131,33 +113,19 @@ class CoastalVisualizationTests(unittest.TestCase):
             self.assertEqual(v.geographic_corners(dem, head), {})
 
     def test_crs_corner_labels_respect_displayed_zoom_bounds(self):
-        class FakeCRS:
-            @staticmethod
-            def from_wkt(wkt):
-                return "projected"
-            @staticmethod
-            def from_epsg(value):
-                return "geographic"
-        class FakeTransformer:
-            @staticmethod
-            def from_crs(a,b,always_xy=False):
-                class Converter:
-                    def transform(self, x, y):
-                        return (x/100000.0, y/100000.0)
-                return Converter()
         with TemporaryDirectory() as folder:
             dem = Path(folder) / "test.asc"
             dem.write_text("unused")
-            dem.with_suffix(".prj").write_text("fake-wkt")
-            head = dict(xllcorner=100000, yllcorner=200000,
+            dem.with_suffix(".prj").write_text(CRS.from_epsg(32646).to_wkt())
+            head = dict(xllcorner=390000, yllcorner=2360000,
                         ncols=53, nrows=200, cellsize=100)
-            with patch.dict(sys.modules, {
-                "pyproj": SimpleNamespace(CRS=FakeCRS, Transformer=FakeTransformer)
-            }):
-                corners = v.geographic_corners(dem, head, bottom=100, top=145)
+            corners = v.geographic_corners(dem, head, bottom=100, top=145)
             self.assertEqual(set(corners), {"NW", "NE", "SW", "SE"})
-            self.assertEqual(corners["SW"], (2.1, 1.0))
-            self.assertEqual(corners["NE"], (2.145, 1.053))
+            # UTM 46N, 390 km east and 2370 km north, lies near Cox's Bazar.
+            self.assertAlmostEqual(corners["SW"][0], 21.43, places=1)
+            self.assertAlmostEqual(corners["SW"][1], 91.94, places=1)
+            self.assertGreater(corners["NE"][0], corners["SW"][0])
+            self.assertGreater(corners["NE"][1], corners["SW"][1])
             self.assertIn("N", v.corner_text(*corners["SW"]))
 
     def test_core_renderer_import_does_not_require_tk_or_third_party(self):

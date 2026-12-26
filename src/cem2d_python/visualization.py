@@ -48,29 +48,6 @@ def range_for_elevations(elevation, bottom=0, top=None):
             limit([v for v in values if v >= LAND_MIN]))
 
 
-def _interpolate(stops, fraction):
-    fraction = max(0.0, min(1.0, fraction))
-    for (x0, c0), (x1, c1) in zip(stops, stops[1:]):
-        if fraction <= x1:
-            blend = (fraction - x0) / (x1 - x0)
-            return tuple(round(a + blend * (b - a)) for a, b in zip(c0, c1))
-    return stops[-1][1]
-
-
-def color_for_elevation(elevation, minimum, maximum, water_level=0.0):
-    """Blue for cells under water; tan/brown for land above the water level."""
-    if not math.isfinite(elevation):
-        return "#dedede"
-    height = elevation - water_level
-    if height < LAND_MIN:
-        span = max(0.0, water_level - minimum)
-        rgb = _interpolate(SEA_STOPS, -height / span if span else 0.0)
-    else:
-        span = max(0.0, maximum - water_level)
-        rgb = _interpolate(LAND_STOPS, height / span if span else 0.0)
-    return "#{:02x}{:02x}{:02x}".format(*rgb)
-
-
 def contour_segments(elevation, level=0.0):
     """Interpolated isoline segments (x,y measured in grid cell-centre units).
 
@@ -191,8 +168,8 @@ def geographic_corners(dem_path, header, bottom=0.0, top=None):
     """Return displayed geographic corner coords, or {} if CRS unavailable.
 
     A 100 m ESRI ASCII grid header does not identify its horizontal CRS.
-    Require a matching .prj/.wkt sidecar and pyproj for a trustworthy
-    transformation to WGS84. No optional geolocation is invented.
+    Require a matching .prj/.wkt sidecar for a trustworthy transformation
+    to WGS84. No optional geolocation is invented.
     """
     try:
         path = Path(dem_path)
@@ -201,16 +178,15 @@ def geographic_corners(dem_path, header, bottom=0.0, top=None):
             path.with_suffix(".wkt")) if p.is_file()), None)
         if wkt_path is None:
             return {}
-        from pyproj import CRS, Transformer
-        source = CRS.from_wkt(wkt_path.read_text(encoding="utf-8-sig"))
+        from .terrain import _rasterio
+        rasterio = _rasterio()
+        source = rasterio.crs.CRS.from_wkt(wkt_path.read_text(encoding="utf-8-sig"))
         x0 = float(header["xllcorner"])
         y0 = float(header["yllcorner"])
         size = float(header["cellsize"])
         nx = int(header["ncols"])
         ny = int(header["nrows"])
         top = float(ny) if top is None else top
-        transformer = Transformer.from_crs(source, CRS.from_epsg(4326),
-                                            always_xy=True)
         corners = {}
         for name, x, y in (
             ("NW", x0, y0 + top * size),
@@ -218,7 +194,7 @@ def geographic_corners(dem_path, header, bottom=0.0, top=None):
             ("SW", x0, y0 + bottom * size),
             ("SE", x0 + nx * size, y0 + bottom * size),
         ):
-            longitude, latitude = transformer.transform(x, y)
+            (longitude,), (latitude,) = rasterio.warp.transform(source, "EPSG:4326", [x], [y])
             if not all(math.isfinite(v) for v in (longitude, latitude)):
                 return {}
             if abs(latitude) > 90 or abs(longitude) > 180:

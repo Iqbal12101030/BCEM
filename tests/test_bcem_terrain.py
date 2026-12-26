@@ -12,7 +12,7 @@ import rasterio.shutil
 from rasterio.transform import Affine, from_origin
 
 from test_cem2d_core import m
-from cem2d_python import fast, io, session, terrain
+from cem2d_python import fast, session, terrain
 
 warnings.filterwarnings("ignore", category=rasterio.errors.NotGeoreferencedWarning)
 COX = ((91.980, 21.41), (92.017, 21.34))
