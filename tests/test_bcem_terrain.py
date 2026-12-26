@@ -12,7 +12,7 @@ import rasterio.shutil
 from rasterio.transform import Affine, from_origin
 
 from test_cem2d_core import m
-from cem2d_python import io, session, terrain
+from cem2d_python import fast, io, session, terrain
 
 warnings.filterwarnings("ignore", category=rasterio.errors.NotGeoreferencedWarning)
 COX = ((91.980, 21.41), (92.017, 21.34))
@@ -148,13 +148,14 @@ class BangladeshTests(unittest.TestCase):
         session.check_shoreline(dem, 30)
         self.assertTrue(0.3 < seabed < 0.95)
         s = m.create_state(len(dem), len(dem[0]), cell_width=30, reference_version="executable")
+        fast.use(s)
         s.WaveIn, s.StopAfter = 3, 10 ** 9
         m.load_dem(s, dem)
         middle = slice(s.xDisplayStart, s.xDisplayEnd)
         before = s.Volume[middle].sum()
         for _ in range(5):
             m.advance_wave_cycle(s, draw=lambda: 0.6)
-        self.assertEqual(s.counter, 5 * s.StepsPerDay)
+        self.assertEqual(s.counter, 5 * s.Duration)
         self.assertAlmostEqual(s.Volume[middle].sum() / before, 1, places=12)
 
     def test_window_flow_from_map_to_simulation(self):
@@ -175,12 +176,12 @@ class BangladeshTests(unittest.TestCase):
 class CellSizeTests(unittest.TestCase):
     def test_100_m_cells_keep_the_original_settings(self):
         s = m.create_state(12, 12)
-        self.assertEqual((s.StepsPerDay, s.TimeStepValue, s.Duration, s.InitBeach), (1, 1, 1, 25))
+        self.assertEqual((s.TimeStepValue, s.Duration, s.InitBeach), (1, 1, 25))
 
     def test_smaller_cells_get_shorter_steps(self):
         s = m.create_state(12, 12, cell_width=30)
-        self.assertEqual(s.StepsPerDay, 12)
-        self.assertAlmostEqual(s.TimeStepValue * s.StepsPerDay, 1)
+        self.assertEqual(s.Duration, 12)
+        self.assertAlmostEqual(s.TimeStepValue * s.Duration, 1)
         self.assertAlmostEqual(s.InitBeach * s.CellWidth, 2500)
         s.DoTides = s.DoSLR = 1
         m.configure_water_levels(s, -1, 2, 1, 1)
@@ -192,6 +193,7 @@ class CellSizeTests(unittest.TestCase):
             x, y = (np.arange(nx) + 0.5) * cell, (np.arange(ny) + 0.5) * cell
             shore = 2500 + 400 * np.exp(-((x - 3000) / 900) ** 2)
             s = m.create_state(nx, ny, cell_width=cell, reference_version="executable")
+            fast.use(s)
             s.WaveIn, s.StopAfter = 3, 10 ** 9
             s.manual_angle, s.manual_height, s.manual_period = 10.0, 0.8, 8.0
             m.load_dem(s, np.clip((shore[:, None] - y) * 0.01, -10, 30).tolist())
@@ -205,7 +207,37 @@ class CellSizeTests(unittest.TestCase):
     def test_shoreline_passes_a_one_cell_spit(self):
         dem = [[2.0 if y <= 5 or (x == 6 and y <= 8) else -3.0 for y in range(14)]
                for x in range(12)]
-        session.check_shoreline(dem, 100)
+        session.check_shoreline(dem, 30)
+        with self.assertRaisesRegex(ValueError, "continuous shoreline"):   # as in the 100 m code
+            session.check_shoreline(dem, 100)
+
+
+class QuickFormTests(unittest.TestCase):
+    def test_every_quick_form_matches_the_model_code(self):
+        self.assertEqual(fast.LEFT_OUT, [])
+
+    def test_quick_and_line_by_line_runs_are_identical(self):
+        dem = [[max(-10.0, (12 + 2 * math.sin(x) - y) * 1.5) for y in range(30)] for x in range(24)]
+        for cell, angle, version in ((100, 30.0, "executable"), (30, -50.0, "archive"),
+                                     (30, 20.0, "executable")):
+            runs = []
+            for quick in (False, True):
+                s = m.create_state(24, 30, cell_width=cell, reference_version=version)
+                if quick:
+                    fast.use(s)
+                s.WaveIn, s.StopAfter = 3, 10 ** 9
+                s.manual_angle, s.manual_height, s.manual_period = angle, 1.0, 8.0
+                m.load_dem(s, dem)
+                for _ in range(120 // int(s.Duration)):
+                    m.advance_wave_cycle(s, draw=lambda: 0.4)
+                runs.append(s)
+            slow, quick = runs
+            self.assertGreaterEqual(slow.counter, 100)
+            self.assertEqual(slow.counter, quick.counter)
+            for name in ("TElevationDomain", "TElevationCS", "Volume", "AboveWater"):
+                self.assertEqual(getattr(slow, name), getattr(quick, name).tolist(), name)
+            for name in ("X", "Y", "InShadow", "ShorelineAngle", "ActualVolumeAcross"):
+                self.assertEqual(getattr(slow, name), getattr(quick, name), name)
 
 
 if __name__ == "__main__":

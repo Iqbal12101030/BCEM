@@ -7,8 +7,6 @@ import sys
 from types import SimpleNamespace
 import unittest
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from cem2d_python import model as m
@@ -132,16 +130,8 @@ def cases():
             yield s, [[method, 0]]
 
 
-def grid_state(state):
-    """The model keeps every two-dimensional grid as an array."""
-    grids = {name for kind, names in SCALARS.items() if "[,]" in kind for name in names.split()}
-    return SimpleNamespace(**{
-        key: np.array(value, dtype=object if key == "TypeOfRock" else None)
-        if key in grids else copy.deepcopy(value) for key, value in state.items()})
-
-
 def python_run(state, ops):
-    s = grid_state(state)
+    s = SimpleNamespace(**copy.deepcopy(state))
     for name, *args in ops:
         METHODS[name](s, *args)
     return vars(s)
@@ -149,13 +139,13 @@ def python_run(state, ops):
 
 class CoreTests(unittest.TestCase):
     def test_conservation_and_clear(self):
-        s = grid_state(make_state(0))
+        s = SimpleNamespace(**make_state(0))
         initial = sum(sum(col) for col in s.Volume)
         change = sum(sum(col) for col in s.VolumeChange) * s.CellWidth**2
         m.volume_recal(s)
         self.assertTrue(math.isclose(sum(sum(col) for col in s.Volume), initial+change, rel_tol=1e-12))
         self.assertTrue(all(v==0 for col in s.VolumeChange for v in col))
-        s.SedimentChange[:] = 0.0
+        s.SedimentChange = [[0.0]*s.ymax for _ in range(s.pbEnd)]
         before = sum(sum(col) for col in s.Volume)
         m.oops_im_landsliding(s)
         self.assertTrue(math.isclose(sum(sum(col) for col in s.Volume), before, rel_tol=1e-12))

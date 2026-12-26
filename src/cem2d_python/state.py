@@ -1,7 +1,6 @@
 # Derived from CEM2D v1.1, copyright 2019 Chloe Leach (GNU GPL v3).
 # License: ../../LICENSE
 """state"""
-import numpy as np
 
 
 def allocate_arrays(s, ymax):
@@ -15,8 +14,7 @@ def allocate_arrays(s, ymax):
     )
     for default, names in groups:
         for name in names.split():
-            setattr(s, name, np.full((s.pbEnd, ymax), default,
-                                     dtype=object if isinstance(default, str) else None))
+            setattr(s, name, [[default for y in range(ymax)] for x in range(s.pbEnd)])
     groups = (
         (0, "direction numCells XSt YSt X Y initialX initialY XBehind YBehind XRock YRock "
             "XRockBehind YRockBehind ClosestBeach"),
