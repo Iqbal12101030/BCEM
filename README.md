@@ -28,7 +28,9 @@ BCEM opens in its own Microsoft Edge window and works without internet after the
 
 ## Cell size
 
-The model was verified against CEM2D with 100 m cells only. For smaller cells BCEM keeps the same critical slope and shortens the time step with the square of the cell size: 1 step per day at 100 m, 12 steps per day at 30 m. Results at other cell sizes need their own calibration and validation.
+At 100 m cells BCEM gives the same result as CEM2D 1.1. Side-by-side runs with the original program and source code differ by less than 1e-11 m in every cell.
+
+CEM2D itself works only with 100 m cells. For smaller cells BCEM keeps the same equations and critical slope and shortens the time step with the square of the cell size: 1 step per day at 100 m, 12 steps per day at 30 m. The CEM2D source code with the same changes gives the same 30 m result as BCEM. Results at other cell sizes need their own calibration and validation.
 
 `model.py` and `grid.py` keep the line numbers of the 100 m version. Each line that differs has a note beside it that starts with `# 30 m:`. `fast.py` holds quick forms of the slow loops with the same results. If you edit one of those loops, BCEM uses your edited code, which runs slower.
 
