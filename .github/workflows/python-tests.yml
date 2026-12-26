@@ -39,7 +39,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install packages
-        run: python -m pip install -r requirements.txt
-      - name: Run all tests
-        run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Confirm that the packages are missing
+        shell: cmd
+        run: |
+          py -3 --version
+          py -3 -c "import importlib.util as u, sys; sys.exit(any(map(u.find_spec, ('numpy', 'rasterio'))))"
+      - name: Run_Tests.bat installs them and runs all tests
+        shell: cmd
+        run: call Run_Tests.bat < nul
