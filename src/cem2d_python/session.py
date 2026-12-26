@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import io, model, terrain, visualization as viz
+from . import fast, io, model, terrain, visualization as viz
 
 FRAME_SECONDS = 0.12
 
@@ -55,6 +55,7 @@ def check_shoreline(dem, cell):
         raise ValueError("Part of the area has no land. Increase the inland distance "
                          "or move the area")
     s = model.create_state(len(dem), len(dem[0]), cell_width=cell)
+    fast.use(s)
     model.load_dem(s, dem)
     s.FellOffArray, start = "y", 1
     while s.FellOffArray == "y":
@@ -132,7 +133,7 @@ class Session:
                 raise ValueError("Select an existing recorded wave file")
         else:
             raise ValueError("Unsupported wave mode")
-        s.StopAfter = s.counter + days * s.StepsPerDay - 1
+        s.StopAfter = s.counter + days * int(s.Duration) - 1
         water = tide, low, rng, slr, amount, years, stepped = self._water()
         s.DoTides, s.DoSLR = int(tide), int(slr)
         if tide or slr:
@@ -247,6 +248,7 @@ class Session:
         s = model.create_state(len(self.dem), len(self.dem[0]),
                                cell_width=int(cell) if cell.is_integer() else cell,
                                reference_version=self.settings["profile"])
+        fast.use(s)
         water = self._apply(s, days) if days is not None else None
         model.load_dem(s, self.dem)
         initial = viz.elevation_matrix(s)
@@ -271,7 +273,7 @@ class Session:
         level = float(state.WaterLevel)
         return {
             "elevation": elevation,
-            "counter": state.counter // state.StepsPerDay,
+            "counter": state.counter // int(state.Duration),
             "water_level": level,
             "waterline": viz.sea_connected_waterline(
                 elevation, level + max(0.0, float(state.WDThreshold))),
@@ -326,8 +328,8 @@ class Session:
                         "Reload DEM with a longer run for stepped sea-level rise")
                 if s.WaveIn == 3:
                     self._manual_wave(s)
-                s.StopAfter = s.counter + days * s.StepsPerDay - 1
-            start = s.counter // s.StepsPerDay
+                s.StopAfter = s.counter + days * int(s.Duration) - 1
+            start = s.counter // int(s.Duration)
             self.target = start + days
             cells = max(1, s.xmax * s.ymax)
             self._events = queue.Queue(maxsize=max(4, min(192, 48_000_000 // (cells * 32))))
@@ -359,7 +361,7 @@ class Session:
                     if state.reference_version == "executable"
                     else model.rand_zero_to_one)
             reason = "complete"
-            per_day = state.StepsPerDay
+            per_day = int(state.Duration)
             while state.counter < target * per_day:
                 if self._stop.is_set():
                     reason = "paused"

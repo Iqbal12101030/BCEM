@@ -30,6 +30,8 @@ BCEM opens in its own Microsoft Edge window and works without internet after the
 
 The model was verified against CEM2D with 100 m cells only. For smaller cells BCEM keeps the same critical slope and shortens the time step with the square of the cell size: 1 step per day at 100 m, 12 steps per day at 30 m. Results at other cell sizes need their own calibration and validation.
 
+`model.py` and `grid.py` keep the line numbers of the 100 m version. Each line that differs has a note beside it that starts with `# 30 m:`. `fast.py` holds quick forms of the slow loops with the same results. If you edit one of those loops, BCEM uses your edited code, which runs slower.
+
 ## Tests
 
 Run **`Run_Tests.bat`** or inspect the [BCEM validation workflow](.github/workflows/python-tests.yml). The regression tests preserve the numerical reference but do not establish field calibration or predictive accuracy.

@@ -10,22 +10,20 @@ from unittest.mock import patch
 import sys
 import unittest
 
-import numpy as np
-
 from test_cem2d_core import ROOT
 from cem2d_python import model, visualization as v
 
 
 class CoastalVisualizationTests(unittest.TestCase):
     def test_model_datum_is_removed_only_for_display(self):
-        domain = np.array([[1750.0, 1742.0], [1755.5, 1749.0]])
+        domain = [[1750.0, 1742.0], [1755.5, 1749.0]]
         model_state = SimpleNamespace(xDisplayStart=0, xDisplayEnd=2,
                                       ymax=2, maxDomainDepth=1750.0,
                                       TElevationDomain=domain, WaterLevel=4.0,
                                       OffShoreWvHt=8.0)
         self.assertEqual(v.elevation_matrix(model_state),
                          [[0.0, -8.0], [5.5, -1.0]])
-        self.assertEqual(domain.tolist(), [[1750.0, 1742.0], [1755.5, 1749.0]])
+        self.assertEqual(domain, [[1750.0, 1742.0], [1755.5, 1749.0]])
 
     def test_bathymetry_and_land_have_distinct_palettes(self):
         limits = (-20.0, 14.0)

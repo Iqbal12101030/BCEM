@@ -4,7 +4,7 @@ import math
 import random
 from pathlib import Path
 
-from . import io, model, terrain
+from . import fast, io, model, terrain
 from .runtime import SeedReplay
 
 
@@ -77,7 +77,8 @@ def main(argv=None):
     s = model.create_state(len(dem), len(dem[0]),
                            cell_width=int(cell) if cell.is_integer() else cell,
                            reference_version="executable" if args.executable_reference else "archive")
-    steps = args.steps * s.StepsPerDay
+    fast.use(s)
+    steps = args.steps * int(s.Duration)
     s.StopAfter = steps - 1
     if args.wave_log:
         # Explicit CLI instrumentation is independent of the historical GUI default.
@@ -128,7 +129,7 @@ def main(argv=None):
     forcing_rows = []
     def recorder(event, state):
         if event == "wave":
-            forcing_rows.append((state.counter // state.StepsPerDay, state.WaveAngle * 180.0 / model.PI,
+            forcing_rows.append((state.counter // int(state.Duration), state.WaveAngle * 180.0 / model.PI,
                                  state.Period, state.OffShoreWvHt))
 
     try:
